@@ -7,6 +7,7 @@ mod cli;
 mod config;
 mod error;
 mod logging;
+mod server;
 
 fn main() {
     if let Err(err) = App::run(Args::parse()) {

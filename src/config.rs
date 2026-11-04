@@ -2,11 +2,12 @@ use std::{fs, path::Path};
 
 use serde::Deserialize;
 
-use crate::{error::AppError, logging::Logging};
+use crate::{error::AppError, logging::Logging, server::Server};
 
 #[derive(Debug, Deserialize)]
 pub(super) struct Config {
     pub(super) logging: Logging,
+    pub(super) server: Server,
 }
 
 impl Config {

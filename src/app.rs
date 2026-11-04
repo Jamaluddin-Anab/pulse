@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::{cli::Args, config::Config, error::AppError, logging::Logging};
+use crate::{cli::Args, config::Config, error::AppError, logging::Logging, server::Server};
 
 pub(super) struct App;
 
@@ -8,8 +8,7 @@ impl App {
     pub(super) fn run(args: Args) -> Result<(), AppError> {
         let config = Self::load_config(&args)?;
         Self::initialize_logging(&config)?;
-
-        Ok(())
+        Server::start_server(&config.server)
     }
 
     fn load_config(args: &Args) -> Result<Config, AppError> {

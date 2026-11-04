@@ -10,4 +10,10 @@ pub(super) enum AppError {
     ReadConfig(Error),
     #[error("can not parse config: {0}")]
     ParseConfig(toml::de::Error),
+    #[error("can not bind to address: {0}")]
+    ServerBinding(Error),
+    #[error("can not accept stream: {0}")]
+    StreamAccept(Error),
+    #[error("can not get client info: {0}")]
+    ClientInfo(Error),
 }
