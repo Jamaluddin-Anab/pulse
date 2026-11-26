@@ -1,4 +1,4 @@
-use std::io::Error;
+use std::{io::Error, str::Utf8Error};
 
 use thiserror::Error;
 
@@ -16,4 +16,8 @@ pub(super) enum AppError {
     StreamAccept(Error),
     #[error("can not get client info: {0}")]
     ClientInfo(Error),
+    #[error("can not read from stram: {0}")]
+    ReadStreamByte(Error),
+    #[error("can not convert utf8 to str: {0}")]
+    ConvertUtf8Str(Utf8Error),
 }
