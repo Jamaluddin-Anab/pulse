@@ -1,5 +1,8 @@
 use crate::error::AppError;
-use std::{io::Read, net::TcpListener};
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+};
 use tracing::info;
 
 pub(super) struct Listener {
@@ -17,19 +20,27 @@ impl Listener {
             let addr = stream.peer_addr().map_err(AppError::ClientInfo)?;
             info!(%addr, "client connected");
 
-            let mut message = Vec::new();
-            let mut buffer = [0; 1024];
+            let stream_reader = stream.try_clone().map_err(AppError::StreamClone)?;
+            let mut buf_reader = BufReader::new(stream_reader);
+            let mut message = String::new();
 
             loop {
-                let bytes_read = stream.read(&mut buffer).map_err(AppError::ReadStreamByte)?;
-                if bytes_read == 0 {
+                message.clear();
+                let read_bytes = buf_reader
+                    .read_line(&mut message)
+                    .map_err(AppError::ReadStreamByte)?;
+
+                if read_bytes == 0 {
+                    info!(%addr, "client disconnected");
                     break;
                 }
-                message.extend_from_slice(&buffer[..bytes_read]);
-            }
 
-            let received_message = str::from_utf8(&message).map_err(AppError::ConvertUtf8Str)?;
-            info!("received message={received_message}");
+                if !message.trim_end_matches("\n").is_empty() {
+                    stream
+                        .write_all(b"PONG\n")
+                        .map_err(AppError::WriteStreamByte)?;
+                }
+            }
         }
         Ok(())
     }
