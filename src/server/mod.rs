@@ -1,4 +1,5 @@
 pub(crate) mod listener;
+pub(super) mod protocol;
 
 use crate::error::AppError;
 use crate::server::listener::Listener;
