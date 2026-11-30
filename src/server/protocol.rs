@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+use chrono::Utc;
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Request {
     Ping,
@@ -8,6 +10,7 @@ pub(super) enum Request {
     Quit,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum Response {
     Pong,
     Time(String),
@@ -45,8 +48,71 @@ impl TryFrom<&str> for Request {
     }
 }
 
+impl Response {
+    pub(super) fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::Pong => b"PONG\n".to_vec(),
+            Self::Time(time) => format!("{time}\n").into_bytes(),
+            Self::Echo(message) => format!("{message}\n").into_bytes(),
+            Self::Bye => b"BYE\n".to_vec(),
+        }
+    }
+}
+
+pub(super) fn handle_request(request: Request) -> Response {
+    match request {
+        Request::Ping => Response::Pong,
+        Request::Time => Response::Time(Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string()),
+        Request::Echo(message) => Response::Echo(message),
+        Request::Quit => Response::Bye,
+    }
+}
+
 #[cfg(test)]
-mod protocl_test {
+mod protocol_response_test {
+    use super::*;
+
+    #[test]
+    fn test_ping_produce_pong() {
+        assert_eq!(handle_request(Request::Ping), Response::Pong);
+    }
+
+    #[test]
+    fn test_echo_return_same_message() {
+        assert_eq!(
+            handle_request(Request::Echo("Hello Rust".to_string())),
+            Response::Echo("Hello Rust".to_string())
+        );
+    }
+
+    #[test]
+    fn test_time_produce_non_empty_response() {
+        let time = handle_request(Request::Time);
+        match time {
+            Response::Time(timestamp) => assert!(!timestamp.is_empty()),
+            _ => panic!("expected time."),
+        };
+    }
+
+    #[test]
+    fn test_quite_produce_bye() {
+        assert_eq!(handle_request(Request::Quit), Response::Bye);
+    }
+
+    #[test]
+    fn test_response_serialization_include_newline() {
+        assert_eq!(Response::Pong.to_bytes(), b"PONG\n");
+        assert_eq!(Response::Bye.to_bytes(), b"BYE\n");
+        assert_eq!(Response::Echo("Rust".to_string()).to_bytes(), b"Rust\n");
+        assert_eq!(
+            Response::Time("2026-11-29 11:21:42 UTC".to_string()).to_bytes(),
+            b"2026-11-29 11:21:42 UTC\n"
+        );
+    }
+}
+
+#[cfg(test)]
+mod protocol_request_test {
     use super::*;
 
     #[test]
