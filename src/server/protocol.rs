@@ -16,6 +16,7 @@ pub(super) enum Response {
     Time(String),
     Echo(String),
     Bye,
+    Error(ProtocolError),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -48,6 +49,12 @@ impl TryFrom<&str> for Request {
     }
 }
 
+impl From<ProtocolError> for Response {
+    fn from(value: ProtocolError) -> Self {
+        Response::Error(value)
+    }
+}
+
 impl Response {
     pub(super) fn to_bytes(&self) -> Vec<u8> {
         match self {
@@ -55,16 +62,25 @@ impl Response {
             Self::Time(time) => format!("{time}\n").into_bytes(),
             Self::Echo(message) => format!("{message}\n").into_bytes(),
             Self::Bye => b"BYE\n".to_vec(),
+            Self::Error(ProtocolError::InvalidRequest) => b"ERR INVALID_REQUEST\n".to_vec(),
+            Self::Error(ProtocolError::UnknownCommand) => b"ERR UNKNOWN_COMMAND\n".to_vec(),
         }
     }
 }
 
-pub(super) fn handle_request(request: Request) -> Response {
+fn handle_request(request: Request) -> Response {
     match request {
         Request::Ping => Response::Pong,
         Request::Time => Response::Time(Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string()),
         Request::Echo(message) => Response::Echo(message),
         Request::Quit => Response::Bye,
+    }
+}
+
+pub(super) fn process_request(request: &str) -> Response {
+    match Request::try_from(request) {
+        Ok(req) => handle_request(req),
+        Err(err) => err.into(),
     }
 }
 
@@ -108,6 +124,44 @@ mod protocol_response_test {
             Response::Time("2026-11-29 11:21:42 UTC".to_string()).to_bytes(),
             b"2026-11-29 11:21:42 UTC\n"
         );
+    }
+
+    #[test]
+    fn test_unknown_command_become_err_unknown_command() {
+        let response: Response = ProtocolError::UnknownCommand.into();
+        assert_eq!(response.to_bytes(), b"ERR UNKNOWN_COMMAND\n");
+    }
+
+    #[test]
+    fn test_invalid_request_become_err_invalid_request() {
+        let response = Response::from(ProtocolError::InvalidRequest);
+        assert_eq!(response.to_bytes(), b"ERR INVALID_REQUEST\n");
+    }
+
+    #[test]
+    fn test_process_request() {
+        assert_eq!(process_request("PING\n"), Response::Pong);
+        assert_eq!(
+            process_request("ECHO hello\n"),
+            Response::Echo("hello".to_string())
+        );
+        assert_eq!(process_request("QUIT\n"), Response::Bye);
+        assert_eq!(
+            process_request("UNKNOWN\n"),
+            Response::Error(ProtocolError::UnknownCommand)
+        );
+        assert_eq!(
+            process_request("PING now\n"),
+            Response::Error(ProtocolError::InvalidRequest)
+        );
+        assert_eq!(
+            process_request(""),
+            Response::Error(ProtocolError::InvalidRequest)
+        );
+        match process_request("TIME\n") {
+            Response::Time(time) => assert!(!time.is_empty()),
+            response => panic!("Expected Time response, got {response:?}"),
+        }
     }
 }
 
