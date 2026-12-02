@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use chrono::Utc;
 
 #[derive(Debug, PartialEq, Eq)]

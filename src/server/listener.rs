@@ -1,4 +1,7 @@
-use crate::error::AppError;
+use crate::{
+    error::AppError,
+    server::protocol::{Response, process_request},
+};
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
@@ -35,10 +38,14 @@ impl Listener {
                     break;
                 }
 
-                if !message.trim_end_matches("\n").is_empty() {
-                    stream
-                        .write_all(b"PONG\n")
-                        .map_err(AppError::WriteStreamByte)?;
+                let response = process_request(&message);
+                stream
+                    .write_all(&response.to_bytes())
+                    .map_err(AppError::WriteStreamByte)?;
+
+                if response == Response::Bye {
+                    info!(%addr, "client disconnected");
+                    break;
                 }
             }
         }
