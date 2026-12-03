@@ -22,4 +22,10 @@ pub(super) enum AppError {
     StreamClone(Error),
     #[error("can not write to stream: {0}")]
     WriteStreamByte(Error),
+    #[error("can not increase accepted clients")]
+    AddingAcceptedClients,
+    #[error("can not increase processed request")]
+    AddingProcessedRequest,
+    #[error("can not increase active clients")]
+    AddingActiveClients,
 }
