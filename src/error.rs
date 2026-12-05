@@ -28,4 +28,6 @@ pub(super) enum AppError {
     AddingProcessedRequest,
     #[error("can not increase active clients")]
     AddingActiveClients,
+    #[error("can not decrease active clients")]
+    RemovingActiveClients,
 }
