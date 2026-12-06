@@ -14,8 +14,6 @@ pub(super) enum AppError {
     ServerBinding(Error),
     #[error("can not accept stream: {0}")]
     StreamAccept(Error),
-    #[error("can not get client info: {0}")]
-    ClientInfo(Error),
     #[error("can not read from stram: {0}")]
     ReadStreamByte(Error),
     #[error("can not clone stream: {0}")]
