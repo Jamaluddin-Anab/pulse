@@ -1,7 +1,7 @@
 use crate::error::AppError;
 
 #[derive(Default)]
-pub(super) struct ServerState {
+pub(crate) struct ServerState {
     total_accepted_client: u64,
     total_request_processed: u64,
     active_client: usize,

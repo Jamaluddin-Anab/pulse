@@ -1,5 +1,4 @@
 use std::io::Error;
-
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -28,4 +27,6 @@ pub(super) enum AppError {
     AddingActiveClients,
     #[error("can not decrease active clients")]
     RemovingActiveClients,
+    #[error("Lock Error: {0}")]
+    LockError(String),
 }
