@@ -9,7 +9,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{Arc, Mutex},
-    thread,
+    thread::{self, JoinHandle},
 };
 use tracing::{error, info};
 
@@ -27,7 +27,11 @@ impl Listener {
     }
 
     pub(super) fn start_listening(&mut self) -> Result<(), AppError> {
+        let mut workers: Vec<JoinHandle<Result<(), AppError>>> = Vec::new();
+
         loop {
+            Self::reap_finished_worker(&mut workers);
+
             let (stream, socket_addr) = self.listener.accept().map_err(AppError::StreamAccept)?;
 
             match self.server_state.lock() {
@@ -43,11 +47,22 @@ impl Listener {
 
             let clone_server_state = Arc::clone(&self.server_state);
 
-            thread::spawn(move || {
-                if let Err(err) = Self::handle_client(stream, socket_addr, clone_server_state) {
-                    error!(%socket_addr, "client error: {err:?}");
+            match thread::Builder::new()
+                .spawn(move || Self::handle_client(stream, socket_addr, clone_server_state))
+            {
+                Ok(join_handle) => workers.push(join_handle),
+
+                Err(err) => {
+                    match self.server_state.lock() {
+                        Ok(mut state) => match state.remove_active_client() {
+                            Ok(()) => info!("active clients: {}", state.get_active_clients()),
+                            Err(err) => error!("failed to remove active client: {err}"),
+                        },
+                        Err(err) => error!("lock error: {err:?}"),
+                    }
+                    error!("creating thread raise error: {err}");
                 }
-            });
+            }
         }
     }
 
@@ -110,5 +125,20 @@ impl Listener {
             }
         }
         Ok(())
+    }
+
+    fn reap_finished_worker(workers: &mut Vec<JoinHandle<Result<(), AppError>>>) {
+        let mut index = workers.len();
+        while index > 0 {
+            index -= 1;
+            if workers[index].is_finished() {
+                let handle = workers.swap_remove(index);
+                match handle.join() {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => error!("client error: {err}"),
+                    Err(err) => error!("thread panic!: {err:?}"),
+                }
+            }
+        }
     }
 }
