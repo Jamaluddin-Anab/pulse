@@ -20,7 +20,7 @@ impl Server {
         let addr = format!("{}:{}", server.host, server.port);
         let listener = TcpListener::bind(&addr).map_err(AppError::ServerBinding)?;
         info!("server listening on {}", &addr);
-
-        Listener::init(listener).start_listening()
+        let (mut listener, _shutdown_sender) = Listener::init(listener);
+        listener.start_listening()
     }
 }

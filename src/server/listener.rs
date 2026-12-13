@@ -8,7 +8,10 @@ use crate::{
 use std::{
     io::{BufRead, BufReader, Write},
     net::{SocketAddr, TcpListener, TcpStream},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
     thread::{self, JoinHandle},
 };
 use tracing::{error, info};
@@ -16,14 +19,20 @@ use tracing::{error, info};
 pub(super) struct Listener {
     listener: TcpListener,
     server_state: Arc<Mutex<ServerState>>,
+    shutdown_receiver: Receiver<()>,
 }
 
 impl Listener {
-    pub(super) fn init(listener: TcpListener) -> Self {
-        Self {
-            listener,
-            server_state: Arc::new(Mutex::new(ServerState::new())),
-        }
+    pub(super) fn init(listener: TcpListener) -> (Self, Sender<()>) {
+        let (shutdown_sender, shutdown_receiver) = mpsc::channel::<()>();
+        (
+            Self {
+                listener,
+                server_state: Arc::new(Mutex::new(ServerState::new())),
+                shutdown_receiver,
+            },
+            shutdown_sender,
+        )
     }
 
     pub(super) fn start_listening(&mut self) -> Result<(), AppError> {
@@ -60,7 +69,7 @@ impl Listener {
                         },
                         Err(err) => error!("lock error: {err:?}"),
                     }
-                    error!("creating thread raise error: {err}");
+                    error!("failed to create client thread: {err}");
                 }
             }
         }
