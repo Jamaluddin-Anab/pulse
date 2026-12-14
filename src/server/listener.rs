@@ -6,13 +6,14 @@ use crate::{
     },
 };
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, Sender, TryRecvError},
     },
     thread::{self, JoinHandle},
+    time::Duration,
 };
 use tracing::{error, info};
 
@@ -37,11 +38,27 @@ impl Listener {
 
     pub(super) fn start_listening(&mut self) -> Result<(), AppError> {
         let mut workers: Vec<JoinHandle<Result<(), AppError>>> = Vec::new();
+        self.listener
+            .set_nonblocking(true)
+            .map_err(|_| AppError::NonBlockChange)?;
 
         loop {
+            match self.shutdown_receiver.try_recv() {
+                Ok(_) => break,
+                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty) => {}
+            };
+
             Self::reap_finished_worker(&mut workers);
 
-            let (stream, socket_addr) = self.listener.accept().map_err(AppError::StreamAccept)?;
+            let (stream, socket_addr) = match self.listener.accept() {
+                Ok((stream, socket_addr)) => (stream, socket_addr),
+                Err(ref err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                Err(err) => return Err(AppError::StreamAccept(err)),
+            };
 
             match self.server_state.lock() {
                 Ok(mut server_state) => {
@@ -73,6 +90,7 @@ impl Listener {
                 }
             }
         }
+        Ok(())
     }
 
     fn handle_client(
