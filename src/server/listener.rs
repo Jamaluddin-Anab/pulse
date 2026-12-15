@@ -90,6 +90,16 @@ impl Listener {
                 }
             }
         }
+
+        Self::reap_finished_worker(&mut workers);
+        while !workers.is_empty() {
+            let handle = workers.swap_remove(0);
+            match handle.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => error!("client error: {err}"),
+                Err(err) => error!("thread panic: {err:?}"),
+            }
+        }
         Ok(())
     }
 
