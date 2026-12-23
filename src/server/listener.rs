@@ -10,6 +10,7 @@ use std::{
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender, TryRecvError},
     },
     thread::{self, JoinHandle},
@@ -21,6 +22,7 @@ pub(super) struct Listener {
     listener: TcpListener,
     server_state: Arc<Mutex<ServerState>>,
     shutdown_receiver: Receiver<()>,
+    shutdown_signal: Arc<AtomicBool>,
 }
 
 impl Listener {
@@ -31,6 +33,7 @@ impl Listener {
                 listener,
                 server_state: Arc::new(Mutex::new(ServerState::new())),
                 shutdown_receiver,
+                shutdown_signal: Arc::new(AtomicBool::new(false)),
             },
             shutdown_sender,
         )
@@ -72,10 +75,16 @@ impl Listener {
             };
 
             let clone_server_state = Arc::clone(&self.server_state);
+            let clone_shutdown_signal = Arc::clone(&self.shutdown_signal);
 
-            match thread::Builder::new()
-                .spawn(move || Self::handle_client(stream, socket_addr, clone_server_state))
-            {
+            match thread::Builder::new().spawn(move || {
+                Self::handle_client(
+                    stream,
+                    socket_addr,
+                    clone_server_state,
+                    clone_shutdown_signal,
+                )
+            }) {
                 Ok(join_handle) => workers.push(join_handle),
 
                 Err(err) => {
@@ -100,6 +109,7 @@ impl Listener {
                 Err(err) => error!("thread panic: {err:?}"),
             }
         }
+
         Ok(())
     }
 
@@ -107,6 +117,7 @@ impl Listener {
         mut stream: TcpStream,
         addr: SocketAddr,
         server_state: Arc<Mutex<ServerState>>,
+        shutdown_signal: Arc<AtomicBool>,
     ) -> Result<(), AppError> {
         struct ActiveClientGuard(Arc<Mutex<ServerState>>);
         impl Drop for ActiveClientGuard {
@@ -124,15 +135,33 @@ impl Listener {
 
         info!(%addr, "client connected");
 
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .map_err(AppError::SetReadTimeOutError)?;
         let stream_reader = stream.try_clone().map_err(AppError::StreamClone)?;
         let mut buf_reader = BufReader::new(stream_reader);
         let mut message = String::new();
 
         loop {
-            message.clear();
-            let read_bytes = buf_reader
-                .read_line(&mut message)
-                .map_err(AppError::ReadStreamByte)?;
+            if shutdown_signal.load(Ordering::Relaxed) {
+                break;
+            }
+
+            let read_bytes = match buf_reader.read_line(&mut message) {
+                Ok(read_bytes) => read_bytes,
+                Err(e)
+                    if (e.kind() == io::ErrorKind::WouldBlock
+                        || e.kind() == io::ErrorKind::TimedOut) =>
+                {
+                    if shutdown_signal.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    continue;
+                }
+                Err(err) => {
+                    return Err(AppError::ReadStreamByte(err));
+                }
+            };
 
             if read_bytes == 0 {
                 info!(%addr, "client disconnected");
@@ -156,11 +185,14 @@ impl Listener {
                 .write_all(&response.to_bytes())
                 .map_err(AppError::WriteStreamByte)?;
 
+            message.clear();
+
             if response == Response::Bye {
                 info!(%addr, "client disconnected");
                 break;
             }
         }
+
         Ok(())
     }
 

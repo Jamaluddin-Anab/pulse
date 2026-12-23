@@ -31,4 +31,6 @@ pub(super) enum AppError {
     LockError(String),
     #[error("can not change listener from blocking mode to non-blocking mode")]
     NonBlockChange,
+    #[error("can not set read time out for the stream")]
+    SetReadTimeOutError(Error),
 }
