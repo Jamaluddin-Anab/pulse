@@ -45,10 +45,16 @@ impl Listener {
             .set_nonblocking(true)
             .map_err(|_| AppError::NonBlockChange)?;
 
-        loop {
+        let result = loop {
             match self.shutdown_receiver.try_recv() {
-                Ok(_) => break,
-                Err(TryRecvError::Disconnected) => break,
+                Ok(()) => {
+                    self.shutdown_signal.store(true, Ordering::Relaxed);
+                    break Ok(());
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.shutdown_signal.store(true, Ordering::Relaxed);
+                    break Ok(());
+                }
                 Err(TryRecvError::Empty) => {}
             };
 
@@ -60,18 +66,23 @@ impl Listener {
                     thread::sleep(Duration::from_millis(100));
                     continue;
                 }
-                Err(err) => return Err(AppError::StreamAccept(err)),
+                Err(err) => break Err(AppError::StreamAccept(err)),
             };
 
             match self.server_state.lock() {
                 Ok(mut server_state) => {
-                    server_state.add_accepted_client()?;
-                    info!("accepted clients: {}", server_state.get_accepted_clients());
-
-                    server_state.add_active_client()?;
-                    info!("active clients: {}", server_state.get_active_clients());
+                    match server_state.add_accepted_client() {
+                        Ok(()) => {
+                            info!("accepted clients: {}", server_state.get_accepted_clients())
+                        }
+                        Err(err) => break Err(err),
+                    }
+                    match server_state.add_active_client() {
+                        Ok(()) => info!("active clients: {}", server_state.get_active_clients()),
+                        Err(err) => break Err(err),
+                    }
                 }
-                Err(err) => return Err(AppError::LockError(err.to_string())),
+                Err(err) => break Err(AppError::LockError(err.to_string())),
             };
 
             let clone_server_state = Arc::clone(&self.server_state);
@@ -91,14 +102,14 @@ impl Listener {
                     match self.server_state.lock() {
                         Ok(mut state) => match state.remove_active_client() {
                             Ok(()) => info!("active clients: {}", state.get_active_clients()),
-                            Err(err) => error!("failed to remove active client: {err}"),
+                            Err(err) => break Err(err),
                         },
-                        Err(err) => error!("lock error: {err:?}"),
+                        Err(err) => break Err(AppError::LockError(err.to_string())),
                     }
                     error!("failed to create client thread: {err}");
                 }
             }
-        }
+        };
 
         Self::reap_finished_worker(&mut workers);
         while !workers.is_empty() {
@@ -110,7 +121,7 @@ impl Listener {
             }
         }
 
-        Ok(())
+        result
     }
 
     fn handle_client(
@@ -133,67 +144,69 @@ impl Listener {
         }
         let _guard = ActiveClientGuard(server_state.clone());
 
-        info!(%addr, "client connected");
-
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .map_err(AppError::SetReadTimeOutError)?;
-        let stream_reader = stream.try_clone().map_err(AppError::StreamClone)?;
-        let mut buf_reader = BufReader::new(stream_reader);
-        let mut message = String::new();
-
-        loop {
-            if shutdown_signal.load(Ordering::Relaxed) {
-                break;
-            }
-
-            let read_bytes = match buf_reader.read_line(&mut message) {
-                Ok(read_bytes) => read_bytes,
-                Err(e)
-                    if (e.kind() == io::ErrorKind::WouldBlock
-                        || e.kind() == io::ErrorKind::TimedOut) =>
-                {
-                    if shutdown_signal.load(std::sync::atomic::Ordering::Relaxed) {
-                        break;
-                    }
-                    continue;
-                }
-                Err(err) => {
-                    return Err(AppError::ReadStreamByte(err));
-                }
-            };
-
-            if read_bytes == 0 {
-                info!(%addr, "client disconnected");
-                break;
-            }
-
-            let response = process_request(&message);
-
-            match server_state.lock() {
-                Ok(mut server_state) => {
-                    server_state.add_request_processed()?;
-                    info!(
-                        "processed request: {}",
-                        server_state.get_request_processed()
-                    );
-                }
-                Err(err) => return Err(AppError::LockError(err.to_string())),
-            };
+        (|| -> Result<(), AppError> {
+            info!(%addr, "client connected");
 
             stream
-                .write_all(&response.to_bytes())
-                .map_err(AppError::WriteStreamByte)?;
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .map_err(AppError::SetReadTimeOutError)?;
+            let stream_reader = stream.try_clone().map_err(AppError::StreamClone)?;
+            let mut buf_reader = BufReader::new(stream_reader);
+            let mut message = String::new();
 
-            message.clear();
+            loop {
+                if shutdown_signal.load(Ordering::Relaxed) {
+                    break;
+                }
 
-            if response == Response::Bye {
-                info!(%addr, "client disconnected");
-                break;
+                let read_bytes = match buf_reader.read_line(&mut message) {
+                    Ok(read_bytes) => read_bytes,
+                    Err(e)
+                        if (e.kind() == io::ErrorKind::WouldBlock
+                            || e.kind() == io::ErrorKind::TimedOut) =>
+                    {
+                        if shutdown_signal.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        continue;
+                    }
+                    Err(err) => {
+                        return Err(AppError::ReadStreamByte(err));
+                    }
+                };
+
+                if read_bytes == 0 {
+                    info!(%addr, "client disconnected");
+                    break;
+                }
+
+                let response = process_request(&message);
+
+                match server_state.lock() {
+                    Ok(mut server_state) => {
+                        server_state.add_request_processed()?;
+                        info!(
+                            "processed request: {}",
+                            server_state.get_request_processed()
+                        );
+                    }
+                    Err(err) => return Err(AppError::LockError(err.to_string())),
+                };
+
+                stream
+                    .write_all(&response.to_bytes())
+                    .map_err(AppError::WriteStreamByte)?;
+
+                message.clear();
+
+                if response == Response::Bye {
+                    info!(%addr, "client disconnected");
+                    break;
+                }
             }
-        }
 
-        Ok(())
+            Ok(())
+        })()
     }
 
     fn reap_finished_worker(workers: &mut Vec<JoinHandle<Result<(), AppError>>>) {
