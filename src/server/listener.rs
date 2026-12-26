@@ -11,7 +11,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, Sender, TryRecvError},
+        mpsc::{Receiver, TryRecvError},
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -26,17 +26,13 @@ pub(super) struct Listener {
 }
 
 impl Listener {
-    pub(super) fn init(listener: TcpListener) -> (Self, Sender<()>) {
-        let (shutdown_sender, shutdown_receiver) = mpsc::channel::<()>();
-        (
-            Self {
-                listener,
-                server_state: Arc::new(Mutex::new(ServerState::new())),
-                shutdown_receiver,
-                shutdown_signal: Arc::new(AtomicBool::new(false)),
-            },
-            shutdown_sender,
-        )
+    pub(super) fn init(listener: TcpListener, shutdown_receiver: Receiver<()>) -> Self {
+        Self {
+            listener,
+            server_state: Arc::new(Mutex::new(ServerState::new())),
+            shutdown_receiver,
+            shutdown_signal: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     pub(super) fn start_listening(&mut self) -> Result<(), AppError> {

@@ -33,4 +33,6 @@ pub(super) enum AppError {
     NonBlockChange,
     #[error("can not set read time out for the stream")]
     SetReadTimeOutError(Error),
+    #[error("can not create thread for listener")]
+    CeatingListenerThread(Error),
 }
