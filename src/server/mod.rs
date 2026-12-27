@@ -11,7 +11,7 @@ use serde::Deserialize;
 use std::net::TcpListener;
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
-use tracing::info;
+use tracing::{error, info};
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Server {
@@ -42,5 +42,25 @@ impl ServerManager {
             shutdown_sender,
             server_thread,
         })
+    }
+
+    pub(crate) fn shutdown(self) -> Result<(), AppError> {
+        let signal_result = self
+            .shutdown_sender
+            .send(())
+            .map_err(AppError::SendingShutdownSignal);
+
+        match self.server_thread.join() {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                return Err(err);
+            }
+            Err(err) => {
+                error!("thread error: {err:?}");
+                return Err(AppError::JoiningListenerThread);
+            }
+        };
+
+        signal_result
     }
 }

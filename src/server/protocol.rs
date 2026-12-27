@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use chrono::Utc;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -23,10 +25,10 @@ pub(super) enum ProtocolError {
     UnknownCommand,
 }
 
-impl TryFrom<&str> for Request {
-    type Error = ProtocolError;
+impl FromStr for Request {
+    type Err = ProtocolError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let line = value.trim_end_matches(['\r', '\n']).trim_start();
         match line.split_once(' ') {
             None => match line {
@@ -76,7 +78,7 @@ fn handle_request(request: Request) -> Response {
 }
 
 pub(super) fn process_request(request: &str) -> Response {
-    match Request::try_from(request) {
+    match Request::from_str(request) {
         Ok(req) => handle_request(req),
         Err(err) => err.into(),
     }
@@ -169,33 +171,33 @@ mod protocol_request_test {
 
     #[test]
     fn parses_valid_no_arg_commands() {
-        assert_eq!(Request::try_from("PING"), Ok(Request::Ping));
-        assert_eq!(Request::try_from("TIME"), Ok(Request::Time));
-        assert_eq!(Request::try_from("QUIT"), Ok(Request::Quit));
+        assert_eq!(Request::from_str("PING"), Ok(Request::Ping));
+        assert_eq!(Request::from_str("TIME"), Ok(Request::Time));
+        assert_eq!(Request::from_str("QUIT"), Ok(Request::Quit));
     }
 
     #[test]
     fn strips_line_terminators_and_leading_whitespace() {
-        assert_eq!(Request::try_from("PING\n"), Ok(Request::Ping));
-        assert_eq!(Request::try_from("PING\r\n"), Ok(Request::Ping));
-        assert_eq!(Request::try_from("   TIME\r\n"), Ok(Request::Time));
-        assert_eq!(Request::try_from("\tQUIT\n"), Ok(Request::Quit));
+        assert_eq!(Request::from_str("PING\n"), Ok(Request::Ping));
+        assert_eq!(Request::from_str("PING\r\n"), Ok(Request::Ping));
+        assert_eq!(Request::from_str("   TIME\r\n"), Ok(Request::Time));
+        assert_eq!(Request::from_str("\tQUIT\n"), Ok(Request::Quit));
     }
 
     #[test]
     fn parses_echo_with_arguments() {
         assert_eq!(
-            Request::try_from("ECHO hello world\r\n"),
+            Request::from_str("ECHO hello world\r\n"),
             Ok(Request::Echo("hello world".to_string()))
         );
         // Preserves trailing spaces in the ECHO payload
         assert_eq!(
-            Request::try_from("ECHO hello   \n"),
+            Request::from_str("ECHO hello   \n"),
             Ok(Request::Echo("hello   ".to_string()))
         );
         // Empty ECHO payload
         assert_eq!(
-            Request::try_from("ECHO\r\n"),
+            Request::from_str("ECHO\r\n"),
             Ok(Request::Echo(String::new()))
         );
     }
@@ -203,20 +205,20 @@ mod protocol_request_test {
     #[test]
     fn rejects_unexpected_arguments() {
         assert_eq!(
-            Request::try_from("PING extra"),
+            Request::from_str("PING extra"),
             Err(ProtocolError::InvalidRequest)
         );
         assert_eq!(
-            Request::try_from("TIME now\r\n"),
+            Request::from_str("TIME now\r\n"),
             Err(ProtocolError::InvalidRequest)
         );
         assert_eq!(
-            Request::try_from("QUIT please"),
+            Request::from_str("QUIT please"),
             Err(ProtocolError::InvalidRequest)
         );
         // Trailing space counts as an empty argument after split_once(' ')
         assert_eq!(
-            Request::try_from("PING "),
+            Request::from_str("PING "),
             Err(ProtocolError::InvalidRequest)
         );
     }
@@ -224,16 +226,16 @@ mod protocol_request_test {
     #[test]
     fn rejects_unknown_or_empty_commands() {
         assert_eq!(
-            Request::try_from("UNKNOWN"),
+            Request::from_str("UNKNOWN"),
             Err(ProtocolError::UnknownCommand)
         );
         assert_eq!(
-            Request::try_from("ping"), // Case-sensitive check
+            Request::from_str("ping"), // Case-sensitive check
             Err(ProtocolError::UnknownCommand)
         );
-        assert_eq!(Request::try_from(""), Err(ProtocolError::InvalidRequest));
+        assert_eq!(Request::from_str(""), Err(ProtocolError::InvalidRequest));
         assert_eq!(
-            Request::try_from("   \r\n"),
+            Request::from_str("   \r\n"),
             Err(ProtocolError::InvalidRequest)
         );
     }

@@ -1,4 +1,4 @@
-use std::io::Error;
+use std::{io::Error, sync::mpsc::SendError};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -35,4 +35,8 @@ pub(super) enum AppError {
     SetReadTimeOutError(Error),
     #[error("can not create thread for listener")]
     CeatingListenerThread(Error),
+    #[error("can not send shutdown signal to listener: {0}")]
+    SendingShutdownSignal(SendError<()>),
+    #[error("can not join listener thread")]
+    JoiningListenerThread,
 }

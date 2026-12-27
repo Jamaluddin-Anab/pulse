@@ -8,7 +8,9 @@ impl App {
     pub(super) fn run(args: Args) -> Result<(), AppError> {
         let config = Self::load_config(&args)?;
         Self::initialize_logging(&config)?;
+
         ServerManager::start(&config.server)?;
+
         Ok(())
     }
 
