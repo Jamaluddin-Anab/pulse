@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, thread, time::Duration};
 
 use crate::{cli::Args, config::Config, error::AppError, logging::Logging, server::ServerManager};
 
@@ -9,7 +9,9 @@ impl App {
         let config = Self::load_config(&args)?;
         Self::initialize_logging(&config)?;
 
-        ServerManager::start(&config.server)?;
+        let server_manager = ServerManager::start(&config.server)?;
+        thread::sleep(Duration::from_secs(60));
+        server_manager.shutdown()?;
 
         Ok(())
     }

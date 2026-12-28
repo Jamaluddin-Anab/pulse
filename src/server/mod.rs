@@ -64,3 +64,54 @@ impl ServerManager {
         signal_result
     }
 }
+
+#[cfg(test)]
+mod server_test {
+    use super::*;
+
+    #[test]
+    fn normal_shutdown_test() {
+        let server = Server {
+            host: "127.0.0.1".to_string(),
+            port: 0,
+        };
+        let server_manager = ServerManager::start(&server).unwrap();
+        assert!(server_manager.shutdown().is_ok());
+    }
+
+    #[test]
+    fn listener_error_shutdown_test() {
+        let (shutdown_sender, _shutdown_receiver) = mpsc::channel::<()>();
+
+        let server_thread = thread::spawn(|| Err(AppError::NonBlockChange));
+
+        let server_manager = ServerManager {
+            shutdown_sender,
+            server_thread,
+        };
+
+        assert!(matches!(
+            server_manager.shutdown(),
+            Err(AppError::NonBlockChange)
+        ));
+    }
+
+    #[test]
+    fn listener_panic_shutdown_test() {
+        let (shutdown_sender, _shutdown_receiver) = mpsc::channel::<()>();
+
+        let server_thread = thread::spawn(|| -> Result<(), AppError> {
+            panic!("intentional listener panic");
+        });
+
+        let server_manager = ServerManager {
+            shutdown_sender,
+            server_thread,
+        };
+
+        assert!(matches!(
+            server_manager.shutdown(),
+            Err(AppError::JoiningListenerThread)
+        ));
+    }
+}
