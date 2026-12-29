@@ -1,4 +1,4 @@
-use std::{path::Path, thread, time::Duration};
+use std::{path::Path, sync::mpsc};
 
 use crate::{cli::Args, config::Config, error::AppError, logging::Logging, server::ServerManager};
 
@@ -10,7 +10,14 @@ impl App {
         Self::initialize_logging(&config)?;
 
         let server_manager = ServerManager::start(&config.server)?;
-        thread::sleep(Duration::from_secs(60));
+
+        let (tx, rx) = mpsc::channel::<()>();
+        ctrlc::set_handler(move || {
+            let _ = tx.send(());
+        })
+        .map_err(AppError::CtrlCHandler)?;
+        rx.recv().map_err(AppError::CtrlCReceiver)?;
+
         server_manager.shutdown()?;
 
         Ok(())

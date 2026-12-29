@@ -1,4 +1,7 @@
-use std::{io::Error, sync::mpsc::SendError};
+use std::{
+    io::Error,
+    sync::mpsc::{RecvError, SendError},
+};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -39,4 +42,8 @@ pub(super) enum AppError {
     SendingShutdownSignal(SendError<()>),
     #[error("can not join listener thread")]
     JoiningListenerThread,
+    #[error("can not set handler to Ctrl+C: {0}")]
+    CtrlCHandler(ctrlc::Error),
+    #[error("can not recieve Ctrl+C signal: {0}")]
+    CtrlCReceiver(RecvError),
 }
