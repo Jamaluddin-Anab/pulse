@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 pub(crate) mod listener;
 pub(super) mod protocol;
 pub(super) mod state;

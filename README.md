@@ -1,26 +1,33 @@
 # Pulse
 
-A TCP server built from scratch in Rust, exploring network programming, protocol design, connection handling, server state management, and concurrent systems programming.
+A concurrent TCP server built from scratch in Rust, exploring network programming, protocol design, client connection handling, shared state, multithreading, and graceful shutdown.
 
-## Project Goals
+## Project Overview
 
-Pulse is a systems-programming project designed to explore how network servers work internally using Rust and its standard library.
+Pulse is a systems-programming project focused on understanding how a TCP server works internally using Rust and its standard library.
 
-The project follows an incremental development approach, starting with a sequential TCP server and gradually evolving into a concurrent server using a worker pool.
+The server accepts multiple client connections and handles them concurrently using dedicated worker threads. It implements a small line-based request-response protocol and maintains runtime statistics shared across threads.
 
-## Current Features
+The project emphasizes ownership, synchronization, resource management, error handling, and reliable server lifecycle management.
 
-- TCP listener and client connection acceptance
-- Configurable server host and port
-- Line-based TCP communication
-- Custom request-response protocol
+## Features
+
+- TCP listener with configurable host and port
+- Concurrent handling of multiple client connections
+- Dedicated worker thread for each accepted client connection
+- Line-based UTF-8 request-response protocol
 - Multiple requests over a single TCP connection
-- Client disconnection handling
-- TCP half-close support
-- Protocol error handling
-- Server runtime statistics
+- `PING`, `ECHO`, `TIME`, and `QUIT` commands
+- Protocol validation and structured protocol errors
+- Client disconnection and TCP half-close handling
+- Shared server statistics protected by `Arc<Mutex<ServerState>>`
+- Active-client tracking with automatic cleanup when a client worker exits
+- Worker thread tracking and completed-worker reaping
+- Nonblocking listener loop
+- Graceful shutdown through a shutdown channel and an atomic shutdown signal
+- Ctrl+C handling for initiating graceful shutdown
 - Structured logging using `tracing`
-- Unit tests for protocol handling and server state
+- Unit and integration tests for protocol, state, and shutdown behavior
 
 ## Project Structure
 
@@ -58,11 +65,11 @@ host = "127.0.0.1"
 port = 7916
 ```
 
+Set `host` and `port` to the interface and port on which the server should listen. A port of `0` can be used in tests to let the operating system select an available port.
+
 ## Protocol
 
-Pulse implements a simple line-based, UTF-8 request-response protocol.
-
-Each request and response is terminated by a newline character (`\n`).
+Pulse implements a line-based, UTF-8 request-response protocol. Each request and response is terminated by a newline character (`\n`).
 
 ### Supported Commands
 
@@ -71,29 +78,56 @@ Each request and response is terminated by a newline character (`\n`).
 | `PING` | `PONG` |
 | `ECHO hello` | `hello` |
 | `TIME` | Current UTC server time |
-| `QUIT` | `BYE` |
+| `QUIT` | `BYE`, then the connection is closed |
+
+Commands are case-sensitive.
 
 ### Protocol Errors
 
 | Condition | Response |
 |---|---|
-| Empty request | `ERR INVALID_REQUEST` |
+| Empty or malformed request | `ERR INVALID_REQUEST` |
 | Invalid command arguments | `ERR INVALID_REQUEST` |
 | Unknown command | `ERR UNKNOWN_COMMAND` |
 
-Protocol commands are case-sensitive.
+Invalid requests do not automatically close the connection. Multiple requests can be sent over the same TCP connection. After receiving `QUIT`, Pulse sends `BYE` and closes that client's connection.
 
-Multiple requests can be sent over the same TCP connection.
+## Concurrency Model
 
-After receiving `QUIT`, Pulse sends `BYE` and closes that client's connection.
+The listener accepts incoming connections. For each accepted connection, Pulse starts a dedicated worker thread to handle that client. This allows the listener to continue accepting other clients while existing clients are being served.
 
-Invalid requests do not automatically close the connection.
+```text
+                         Main Application
+                                |
+                    Start ServerManager
+                                |
+                         Listener Thread
+                                |
+                         Accept Connection
+                                |
+                     Update Shared Server State
+                                |
+                       Spawn Client Worker
+                                |
+                 +--------------+--------------+
+                 |              |              |
+             Worker 1        Worker 2        Worker N
+                 |              |              |
+           Handle Client   Handle Client   Handle Client
+                 |              |              |
+           Read/Process/    Read/Process/    Read/Process/
+           Write Requests   Write Requests   Write Requests
+                 |              |              |
+                 +--------------+--------------+
+                                |
+                       Worker Completion
+```
+
+This is a thread-per-connection design, not a fixed-size worker pool. The listener tracks worker threads and reaps completed workers. Shared server statistics are protected by a mutex so multiple threads can update them safely.
 
 ## Server State
 
 Pulse maintains runtime statistics through the `ServerState` structure.
-
-Current statistics:
 
 | Counter | Description |
 |---|---|
@@ -101,49 +135,23 @@ Current statistics:
 | `total_request_processed` | Total requests successfully processed by the server |
 | `active_client` | Number of clients currently being handled |
 
-The counters are updated according to connection and request lifecycle events.
+Counter updates use checked arithmetic to detect integer overflow and underflow. Active-client accounting is tied to the client worker's lifecycle so the count is decremented when the worker exits.
 
-Counter updates use checked arithmetic to prevent integer overflow and underflow.
+## Graceful Shutdown
 
-## Current Architecture
+Pulse supports graceful shutdown initiated by Ctrl+C.
 
-Pulse currently uses a sequential connection-handling architecture.
+1. The Ctrl+C handler sends a shutdown notification to the main application thread.
+2. The main thread asks `ServerManager` to shut down the server.
+3. The listener receives the shutdown notification and signals client workers to stop.
+4. The listener joins its worker threads before its thread exits.
+5. `ServerManager` joins the listener thread and reports shutdown errors.
 
-```text
-             TCP Listener
-                  |
-                  |
-             Accept Client
-                  |
-                  |
-           Update Server State
-                  |
-                  |
-             Handle Client
-                  |
-             +----+----+
-             |         |
-          Read       Write
-          Request    Response
-             |         |
-             +----+----+
-                  |
-             Client Ends
-                  |
-                  |
-          Update Server State
-                  |
-                  |
-          Accept Next Client
-```
-
-**Current limitation:** The server handles one client at a time. If one client keeps its connection open, other clients must wait until the current client finishes.
-
-This limitation is the main motivation for introducing a worker pool.
+The listener uses nonblocking accept so it can periodically check for a shutdown notification instead of remaining blocked indefinitely in `accept()`.
 
 ## Running Pulse
 
-Start the server using:
+Start the server:
 
 ```bash
 cargo run
@@ -186,62 +194,54 @@ BYE
 
 The displayed time is an example; the server returns the current UTC time.
 
-## Development Roadmap
+Press Ctrl+C in the server terminal to initiate graceful shutdown.
 
-### Completed
+## Testing
 
-- [x] Mission 1: TCP Foundation
-- [x] Mission 2: Protocol Design
-- [x] Mission 3: Connection Handling
-- [x] Mission 4: Shared Server State
+The project includes tests for protocol parsing and server-state behavior, as well as shutdown lifecycle scenarios.
 
-### In Progress
+The shutdown tests cover:
 
-- [ ] Mission 5: Worker Pool and Concurrent Client Handling
-  - [ ] Thread fundamentals
-  - [ ] Thread communication
-  - [ ] Worker pool design
-  - [ ] Connection distribution
-  - [ ] Shared state across threads
-  - [ ] Worker error handling
-  - [ ] Concurrency testing
+- Normal server shutdown
+- Propagation of an error returned by the listener thread
+- Handling a panic in the listener thread
+- Ctrl+C shutdown with no connected clients
+- Ctrl+C shutdown while a client is idle
+- Ctrl+C shutdown with multiple connected clients
 
-### Planned
+Run all tests with:
 
-- [ ] Mission 6: Configuration and Observability
-- [ ] Mission 7: Graceful Shutdown
-- [ ] Mission 8: Failure Handling and Resilience
-- [ ] Mission 9: Testing and Benchmarking
-- [ ] Mission 10: Release v1.0.0
+```bash
+cargo test
+```
 
 ## Technologies
 
-- **Language:** Rust
+- **Language:** Rust (2024 edition)
 - **Networking:** `std::net`
-- **Threading:** `std::thread` (planned)
-- **Communication:** Rust standard library channels (planned)
-- **Serialization:** Custom text-based protocol
+- **Threading:** `std::thread`
+- **Thread communication:** `std::sync::mpsc`
+- **Shared ownership:** `std::sync::Arc`
+- **Synchronization:** `std::sync::Mutex` and `std::sync::atomic`
+- **Protocol:** Custom line-based text protocol
 - **Configuration:** TOML
 - **Logging:** `tracing`
+- **Ctrl+C handling:** `ctrlc`
 - **Testing:** Rust built-in test framework
 
-## Project Philosophy
+## What This Project Demonstrates
 
-The main objective is not simply to build a working TCP server.
+- TCP connection lifecycle and stream handling
+- Designing and parsing a request-response protocol
+- Rust ownership and borrowing in concurrent programs
+- Sharing state safely between threads
+- Synchronization and atomic operations
+- Managing worker and listener thread lifecycles
+- Graceful shutdown and error propagation
+- Testing concurrent server behavior
 
-It is to understand the engineering concepts behind real systems:
+## Project Status
 
-- TCP communication
-- Network protocol design
-- Ownership and borrowing
-- Error handling
-- Threading and concurrency
-- Synchronization
-- Resource management
-- Server reliability
+**Status: Completed**
 
-The project starts with the Rust standard library to understand these foundations before considering asynchronous frameworks such as Tokio.
-
----
-
-**Project Status:** Mission 4 completed — Mission 5 in progress.
+Pulse is a completed concurrent TCP server project. Its core functionality, server lifecycle, and graceful shutdown behavior have been implemented and tested.
